@@ -6,10 +6,11 @@
 //    （CDN障害や file:// 起動でもアプリ本体が止まらないよう、書き出し時に初めて読み込む）
 // ==========================================
 const LIB_URLS = {
-  opentype: "https://esm.sh/opentype.js@1.3.4",
   screenshot: "https://esm.sh/modern-screenshot@4.4.39",
   mp4: "https://esm.sh/mp4-muxer@5.1.3",
-  gifenc: "https://esm.sh/gifenc@1.0.3"
+  // gifenc は CommonJS 変換版だと名前付き export が取れないため、配布されている ESM ファイルを直接読み込む
+  gifenc: "https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js",
+  gifencFallback: "https://unpkg.com/gifenc@1.0.3/dist/gifenc.esm.js"
 };
 const libPromises = {};
 
@@ -23,21 +24,23 @@ function loadLib(key) {
   return libPromises[key];
 }
 
-async function getOpentype() {
-  const m = await loadLib("opentype");
-  return m.default && m.default.parse ? m.default : m;
-}
 async function getDomToCanvas() {
   const m = await loadLib("screenshot");
   return m.domToCanvas || m.default?.domToCanvas;
 }
 async function getGifLib() {
-  const m = await loadLib("gifenc");
-  return {
-    GIFEncoder: m.GIFEncoder || m.default?.GIFEncoder,
-    quantize: m.quantize || m.default?.quantize,
-    applyPalette: m.applyPalette || m.default?.applyPalette
-  };
+  for (const key of ["gifenc", "gifencFallback"]) {
+    try {
+      const { GIFEncoder, quantize, applyPalette } = await loadLib(key);
+      if ([GIFEncoder, quantize, applyPalette].every(fn => typeof fn === "function")) {
+        return { GIFEncoder, quantize, applyPalette };
+      }
+      console.warn(`GIFライブラリの形式が想定外です: ${LIB_URLS[key]}`);
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+  throw new Error("GIFライブラリの読み込みに失敗しました。ネットワーク接続を確認してください");
 }
 async function getMp4Lib() {
   const m = await loadLib("mp4");
@@ -52,36 +55,28 @@ async function getMp4Lib() {
 // ==========================================
 const FONT_REGISTRY = {
   "Dela Gothic One": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/dela-gothic-one@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/delagothicone/DelaGothicOne-Regular.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/dela-gothic-one@5.0.1/index.min.css"
   },
   "Reggae One": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/reggae-one@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/reggaeone/ReggaeOne-Regular.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/reggae-one@5.0.1/index.min.css"
   },
   "RocknRoll One": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/rocknroll-one@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/rocknrollone/RocknRollOne-Regular.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/rocknroll-one@5.0.1/index.min.css"
   },
   "Yuji Syuku": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/yuji-syuku@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/yujisyuku/YujiSyuku-Regular.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/yuji-syuku@5.0.1/index.min.css"
   },
   "Hachi Maru Pop": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/hachi-maru-pop@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/hachimarupop/HachiMaruPop-Regular.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/hachi-maru-pop@5.0.1/index.min.css"
   },
   "DotGothic16": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/dotgothic16@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/dotgothic16/DotGothic16-Regular.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/dotgothic16@5.0.1/index.min.css"
   },
   "Noto Sans JP": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-jp@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-jp@5.0.1/index.min.css"
   },
   "Noto Serif JP": {
-    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-jp@5.0.1/index.min.css",
-    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifjp/NotoSerifJP%5Bwght%5D.ttf"
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-jp@5.0.1/index.min.css"
   }
 };
 
@@ -97,8 +92,6 @@ const HEISEI_MEMES = [
   "Internet Explorer 6.0 推奨",
   "カキコしないと呪われます（嘘）"
 ];
-
-const fontBufferCache = new Map();
 
 // テキスト実測用オフスクリーンCanvas
 const measureCanvas = document.createElement("canvas");
@@ -604,7 +597,7 @@ function renderAtTime(tMs, options = {}) {
   } else {
     // 撮影用の複製DOMとプレビューでSVGのid（グラデーション/パス）が衝突しないよう接頭辞を分ける
     const idPrefix = options.targetMount ? `kx${++renderSerial}` : "kuso";
-    innerContent = buildSvgWordArt(state, transformStr, hueDeg, colorProgress, options.embeddedFontCss || "", disableDropShadow, idPrefix);
+    innerContent = buildSvgWordArt(state, transformStr, hueDeg, colorProgress, disableDropShadow, idPrefix);
   }
 
   mount.innerHTML = `
@@ -686,7 +679,7 @@ function buildHtmlWordArt(s, transformStr, hueDeg, grad, bgSize, bgPos, colorPro
   `;
 }
 
-function buildSvgWordArt(s, transformStr, hueDeg, colorProgress, embeddedFontCss, disableDropShadow, idPrefix = "kuso") {
+function buildSvgWordArt(s, transformStr, hueDeg, colorProgress, disableDropShadow, idPrefix = "kuso") {
   const lines = s.text.split("\n");
   const lineHeight = s.size * s.lineHeight;
   // 実測テキスト幅 + 押し出し・輪郭の安全余白を確保して見切れを防止
@@ -763,7 +756,6 @@ function buildSvgWordArt(s, transformStr, hueDeg, colorProgress, embeddedFontCss
     <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"
          style="overflow: visible; transform: ${transformStr}; filter: hue-rotate(${hueDeg}deg) ${dropShadowFilter};">
       <defs>
-        ${embeddedFontCss ? `<style>${embeddedFontCss}</style>` : ""}
         <linearGradient id="${gradId}" x1="${shiftX}" y1="0%" x2="${endX}" y2="0%" spreadMethod="repeat">
           ${stopsHtml}
         </linearGradient>
@@ -854,7 +846,7 @@ function generateExportCode() {
   // アーチ・ウェーブ時はSVG要素をそのままHTML内に埋め込む
   let innerHtmlBlock = "";
   if (state.warpMode !== "none") {
-    const svgMarkup = buildSvgWordArt(state, "none", 0, 0, "", false, cls);
+    const svgMarkup = buildSvgWordArt(state, "none", 0, 0, false, cls);
     innerHtmlBlock = `<div class="${cls}-stage">${svgMarkup}</div>`;
   } else {
     const tripleLayer = state.tripleStroke && state.stroke > 0
@@ -939,71 +931,126 @@ function generateExportCode() {
 }
 
 // ==========================================
-// 7. opentype.js サブセットフォント埋め込み生成（タイムアウト付き安全版）
+// 7. 書き出し用Webフォント埋め込み
+//    撮影画像の中からは外部フォントを参照できないため、
+//    画面表示と同じ @font-face のうち必要な分割ファイルだけを data URI にして渡す
 // ==========================================
-async function getEmbeddedFontCss(fontName, text) {
-  const reg = FONT_REGISTRY[fontName];
-  if (!reg) return "";
-  try {
-    let buffer = fontBufferCache.get(fontName);
-    if (!buffer) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(reg.binaryUrl, { signal: controller.signal, mode: "cors" });
-      clearTimeout(timer);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      buffer = await res.arrayBuffer();
-      fontBufferCache.set(fontName, buffer);
-    }
-    const opentype = await getOpentype();
-    const font = opentype.parse(buffer);
-    const uniqueChars = Array.from(new Set(text.replace(/\s/g, "")));
-    const glyphs = [font.glyphs.get(0)];
-    uniqueChars.forEach(ch => {
-      const g = font.charToGlyph(ch);
-      if (g && g.index !== 0) glyphs.push(g);
-    });
-    const subsetFont = new opentype.Font({
-      familyName: fontName,
-      styleName: "Regular",
-      unitsPerEm: font.unitsPerEm,
-      ascender: font.ascender,
-      descender: font.descender,
-      glyphs
-    });
-    const arrayBuf = subsetFont.toArrayBuffer();
-    const bytes = new Uint8Array(arrayBuf);
-    let binary = "";
-    for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-    const base64 = btoa(binary);
-    return `@font-face { font-family: '${fontName}'; src: url('data:font/opentype;base64,${base64}') format('opentype'); font-weight: 900; }`;
-  } catch (e) {
-    console.warn("サブセットフォント取得をスキップしフォールバックします:", e);
-    return "";
-  }
+const FONT_FETCH_TIMEOUT_MS = 15000;
+const fontCssCache = new Map();  // CSSのURL → Promise<CSS文字列>
+const fontFileCache = new Map(); // woff2のURL → Promise<data URI>
+
+// 今の画面で使われるWebフォントと、そのフォントで描く文字の一覧
+function getFontRequests() {
+  const map = new Map();
+  const add = (family, text) => map.set(family, (map.get(family) || "") + text);
+
+  add(state.font, state.text);
+  if (state.counterMode !== "none") add("DotGothic16", String(state.counterNum || "001234"));
+  (state.freeStamps || []).forEach(st => {
+    add(st.text.startsWith("【") ? "Yuji Syuku" : "Dela Gothic One", st.text);
+  });
+  // 書体指定のない固定スタンプは、ページ本体の Noto Sans JP を引き継いで表示される
+  if (state.stampMode === "construction") add("Noto Sans JP", "工事中");
+  if (state.stampMode === "kiriban") add("Noto Sans JP", "★祝キリ番★");
+
+  return Array.from(map, ([family, text]) => ({ family, text }));
 }
 
-// ==========================================
-// 8. 静止画・GIF・MP4書き出しエンジン（サイズ固定＆エラー耐性強化版）
-// ==========================================
-// フォントが未ロードのまま撮影すると代替フォントで写るため、必要な書体を事前に読み込む
+// フォントが未ロードのままだと実測幅や撮影サイズがずれるため、事前に読み込む
 async function ensureFontsLoaded() {
   try {
-    const jobs = [document.fonts.load(`900 ${state.size}px "${state.font}"`, state.text)];
-    if (state.counterMode !== "none") {
-      jobs.push(document.fonts.load('14px "DotGothic16"', "0123456789あなたは人目の訪問者です"));
-    }
-    if ((state.freeStamps || []).length) {
-      jobs.push(document.fonts.load('15px "Yuji Syuku"', "【極神】"));
-      jobs.push(document.fonts.load('15px "Dela Gothic One"', "大激熱草不可避相互リンク歓迎個人の感想です"));
-    }
-    await Promise.all(jobs);
+    await Promise.all(getFontRequests().map(({ family, text }) =>
+      document.fonts.load(`900 ${state.size}px "${family}"`, text)
+    ));
     await document.fonts.ready;
   } catch (e) {
     console.warn("フォント事前読み込みをスキップ:", e);
   }
 }
 
+// 同じURLの取得は1回だけ。失敗した場合は次回やり直せるようキャッシュから外す
+function fetchCached(cache, url, read) {
+  if (!cache.has(url)) {
+    const job = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FONT_FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch(url, { signal: controller.signal, mode: "cors" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await read(res);
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    cache.set(url, job);
+    job.catch(() => cache.delete(url));
+  }
+  return cache.get(url);
+}
+
+async function readAsFontDataUri(res) {
+  const blob = new Blob([await res.arrayBuffer()], { type: "font/woff2" });
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+// @font-face の unicode-range が、使う文字を1つでも含むか（指定なしは全文字対象）
+function fontFaceCovers(block, codePoints) {
+  const m = block.match(/unicode-range\s*:\s*([^;}]+)/i);
+  if (!m) return true;
+  return m[1].split(",").some(part => {
+    const token = part.trim().replace(/^u\+/i, "");
+    const [from, to = from] = token.includes("?")
+      ? [token.replace(/\?/g, "0"), token.replace(/\?/g, "F")]
+      : token.split("-");
+    const lo = parseInt(from, 16);
+    const hi = parseInt(to, 16);
+    return codePoints.some(cp => cp >= lo && cp <= hi);
+  });
+}
+
+async function getFontFaceCss(family, text) {
+  const cssUrl = FONT_REGISTRY[family]?.cssUrl;
+  const codePoints = Array.from(new Set(text.replace(/[\r\n]/g, "")), ch => ch.codePointAt(0));
+  if (!cssUrl || !codePoints.length) return "";
+
+  const css = await fetchCached(fontCssCache, cssUrl, res => res.text());
+  const blocks = css.match(/@font-face\s*\{[^}]*\}/g);
+  if (!blocks) throw new Error("フォント定義が見つかりません");
+
+  const faces = await Promise.all(
+    blocks.filter(block => fontFaceCovers(block, codePoints)).map(async block => {
+      const src = block.match(/url\(\s*['"]?([^'")]+\.woff2)['"]?\s*\)/i);
+      if (!src) throw new Error("woff2ファイルの指定が見つかりません");
+      const dataUri = await fetchCached(fontFileCache, new URL(src[1], cssUrl).href, readAsFontDataUri);
+      return block
+        .replace(/font-display\s*:[^;}]+;?/i, "")
+        .replace(/src\s*:[^;}]+/i, () => `src:url('${dataUri}') format('woff2')`);
+    })
+  );
+  return faces.join("\n");
+}
+
+async function buildEmbeddedFontCss() {
+  const parts = await Promise.all(getFontRequests().map(async ({ family, text }) => {
+    try {
+      return await getFontFaceCss(family, text);
+    } catch (e) {
+      console.error(`Font Embed Error (${family}):`, e);
+      throw new Error(`フォント「${family}」を取得できませんでした。ネットワーク接続を確認して再度お試しください`);
+    }
+  }));
+  // 空文字を渡すと撮影ライブラリが外部CSSの自動解析に戻るため、コメントを入れておく
+  return parts.join("\n").trim() || "/* no web font */";
+}
+
+// ==========================================
+// 8. 静止画・GIF・MP4書き出しエンジン（サイズ固定＆エラー耐性強化版）
+// ==========================================
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -1023,13 +1070,13 @@ async function copyText(text) {
   }
 }
 
-async function captureFrameCanvas(tMs, embeddedFontCss, noBlurShadow = false, maxDim = 1280) {
+async function captureFrameCanvas(tMs, fontCss, noBlurShadow = false, maxDim = 1280) {
   const domToCanvas = await getDomToCanvas();
   const staging = document.createElement("div");
   staging.style.cssText = "position:fixed; left:-9999px; top:0; pointer-events:none;";
   document.body.appendChild(staging);
   try {
-    renderAtTime(tMs, { targetMount: staging, embeddedFontCss, noBlurShadow });
+    renderAtTime(tMs, { targetMount: staging, noBlurShadow });
 
     const targetEl = staging.querySelector("#wordart-canvas-box");
     const rect = targetEl.getBoundingClientRect();
@@ -1037,7 +1084,8 @@ async function captureFrameCanvas(tMs, embeddedFontCss, noBlurShadow = false, ma
 
     const rawCanvas = await domToCanvas(targetEl, {
       scale,
-      backgroundColor: null
+      backgroundColor: null,
+      font: { cssText: fontCss }
     });
     return await applyRetroPostFilter(rawCanvas);
   } finally {
@@ -1242,7 +1290,7 @@ async function exportStaticImage(format = "png", share = false) {
   try {
     showToast("🖼️ 画像を生成中...");
     await ensureFontsLoaded();
-    const fontCss = state.warpMode !== "none" ? await getEmbeddedFontCss(state.font, state.text) : "";
+    const fontCss = await buildEmbeddedFontCss();
     let canvas = await captureFrameCanvas(getCurrentT(), fontCss, false, 2400);
 
     if (format === "jpeg") {
@@ -1308,7 +1356,7 @@ async function exportGifAnimation() {
     const delayMs = EXPORT_FRAME_MS;
     const totalFrames = Math.max(1, Math.round(getLoopDurationMs() / delayMs));
 
-    const fontCss = state.warpMode !== "none" ? await getEmbeddedFontCss(state.font, state.text) : "";
+    const fontCss = await buildEmbeddedFontCss();
     if (isExportCancelled) return;
     // 0フレーム目で出力サイズを完全に確定させる
     const firstCanvas = await captureFrameCanvas(0, fontCss, transparentMode, 640);
@@ -1356,7 +1404,9 @@ async function exportGifAnimation() {
         palette,
         delay: delayMs,
         transparent: transparentMode && transparentIndex !== -1,
-        transparentIndex: transparentIndex !== -1 ? transparentIndex : 0
+        transparentIndex: transparentIndex !== -1 ? transparentIndex : 0,
+        // 透過モードでは前のコマを毎回消去して残像を防ぐ
+        dispose: transparentMode ? 2 : -1
       });
 
       updateProgress(((i + 1) / totalFrames) * 95);
@@ -1395,7 +1445,7 @@ async function exportMp4Video() {
     const fps = 1000 / delayMs;
     const totalFrames = Math.max(2, Math.round(getLoopDurationMs() / delayMs));
 
-    const fontCss = state.warpMode !== "none" ? await getEmbeddedFontCss(state.font, state.text) : "";
+    const fontCss = await buildEmbeddedFontCss();
     if (isExportCancelled) return;
     const firstCanvas = await captureFrameCanvas(0, fontCss, false, 640);
 
