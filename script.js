@@ -1,6 +1,7 @@
 import * as opentype from "https://esm.sh/opentype.js@1.3.4";
 import { domToCanvas } from "https://esm.sh/modern-screenshot@4.4.39";
 import { Muxer, ArrayBufferTarget } from "https://esm.sh/mp4-muxer@5.1.3";
+import { GIFEncoder, quantize, applyPalette } from "https://esm.sh/gifenc@1.0.3";
 
 // ==========================================
 // 1. フォント定数レジストリ & 平成定型文リスト
@@ -807,7 +808,13 @@ function generateExportCode() {
 }
 
 // ==========================================
-// 7. opentype.js サブセットフォント埋め込み生成
+// ファイル先頭の import に gifenc を追加してください
+// ==========================================
+// import { GIFEncoder, quantize, applyPalette } from "https://esm.sh/gifenc@1.0.3";
+
+
+// ==========================================
+// 7. opentype.js サブセットフォント埋め込み生成（タイムアウト付き安全版）
 // ==========================================
 async function getEmbeddedFontCss(fontName, text) {
   const reg = FONT_REGISTRY[fontName];
@@ -815,7 +822,11 @@ async function getEmbeddedFontCss(fontName, text) {
   try {
     let buffer = fontBufferCache.get(fontName);
     if (!buffer) {
-      const res = await fetch(reg.binaryUrl);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(reg.binaryUrl, { signal: controller.signal, mode: "cors" });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       buffer = await res.arrayBuffer();
       fontBufferCache.set(fontName, buffer);
     }
@@ -841,67 +852,14 @@ async function getEmbeddedFontCss(fontName, text) {
     const base64 = btoa(binary);
     return `@font-face { font-family: '${fontName}'; src: url('data:font/opentype;base64,${base64}') format('opentype'); font-weight: 900; }`;
   } catch (e) {
-    console.warn("サブセットフォント生成をスキップしました:", e);
+    console.warn("サブセットフォント取得をスキップしフォールバックします:", e);
     return "";
   }
 }
 
 // ==========================================
-// 8. 平成劣化フィルター後処理 & 書き出しエンジン
+// 8. 静止画・GIF・MP4書き出しエンジン（サイズ固定＆エラー耐性強化版）
 // ==========================================
-function applyRetroPostFilter(sourceCanvas) {
-  if (state.retroFilter === "none" || state.retroFilter === "crt") return sourceCanvas;
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
-  const out = document.createElement("canvas");
-  out.width = w;
-  out.height = h;
-  const ctx = out.getContext("2d");
-
-  if (state.retroFilter === "lowjpg") {
-    // 縮小拡大で低画質ブロックノイズを再現
-    const tmp = document.createElement("canvas");
-    tmp.width = Math.max(16, Math.round(w * 0.35));
-    tmp.height = Math.max(16, Math.round(h * 0.35));
-    tmp.getContext("2d").drawImage(sourceCanvas, 0, 0, tmp.width, tmp.height);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(tmp, 0, 0, w, h);
-    return out;
-  }
-
-  if (state.retroFilter === "color16") {
-    // 16色相当のポスタライズ減色処理
-    ctx.drawImage(sourceCanvas, 0, 0);
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const d = imgData.data;
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] < 128) continue;
-      d[i] = Math.round(d[i] / 85) * 85;
-      d[i + 1] = Math.round(d[i + 1] / 85) * 85;
-      d[i + 2] = Math.round(d[i + 2] / 85) * 85;
-    }
-    ctx.putImageData(imgData, 0, 0);
-    return out;
-  }
-  return sourceCanvas;
-}
-
-function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
-function lcm(a, b) { return (a * b) / gcd(a, b); }
-
-function getLoopDurationMs() {
-  if (state.gifDuration !== "auto") return Number(state.gifDuration) * 1000;
-  const periods = [];
-  if (state.rainbowAnim !== "none") periods.push(Math.round(Math.max(300, state.rainbowSpeed * 1000)));
-  if (state.motionAnim !== "none" || state.subMotion !== "none") periods.push(Math.round(Math.max(300, state.motionSpeed * 1000)));
-  if (["sunburst", "rainbowStripe", "space", "sky", "dots"].includes(state.bgMode) || state.borderStyle === "rainbow" || state.stampMode !== "none") {
-    periods.push(Math.round(Math.max(300, state.bgSpeed * 1000)));
-  }
-  if (periods.length === 0) return 1000;
-  const combined = periods.reduce((acc, cur) => lcm(acc, cur), periods[0]);
-  return Math.min(5000, combined);
-}
-
 async function captureFrameCanvas(tMs, embeddedFontCss, noBlurShadow = false, maxDim = 1280) {
   const staging = document.createElement("div");
   staging.style.cssText = "position:fixed; left:-9999px; top:0; pointer-events:none;";
@@ -912,151 +870,41 @@ async function captureFrameCanvas(tMs, embeddedFontCss, noBlurShadow = false, ma
   const rect = targetEl.getBoundingClientRect();
   const scale = Math.min(1, maxDim / Math.max(rect.width || 1, rect.height || 1));
 
-  const rawCanvas = await domToCanvas(targetEl, {
-    scale,
-    backgroundColor: null
-  });
-  staging.remove();
-  return applyRetroPostFilter(rawCanvas);
-}
-
-function showProgress(title) {
-  isExportCancelled = false;
-  document.getElementById("progress-title").textContent = title;
-  document.getElementById("rainbow-progress-bar").style.width = "0%";
-  document.getElementById("progress-percent").textContent = "0%";
-  document.getElementById("progress-overlay").hidden = false;
-}
-
-function updateProgress(pct) {
-  const clamped = Math.min(100, Math.round(pct));
-  document.getElementById("rainbow-progress-bar").style.width = `${clamped}%`;
-  document.getElementById("progress-percent").textContent = `${clamped}%`;
-}
-
-function hideProgress() {
-  document.getElementById("progress-overlay").hidden = true;
-}
-
-function triggerDownloadOrModal(blob, filename, label) {
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = blobUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-
-  const canShare = navigator.canShare && navigator.canShare({ files: [new File([blob], filename, { type: blob.type })] });
-  openModal(label, `
-    <p style="font-size:0.85rem; margin-top:0;">自動ダウンロードが始まらない場合や、SNSアプリ内ブラウザの場合は下の画像を<strong>長押しして保存</strong>してください。</p>
-    <div style="text-align:center; background:#111; padding:10px; border-radius:8px; margin-bottom:10px;">
-      <img src="${blobUrl}" style="max-width:100%; max-height:48vh; border:1px solid #444;" />
-    </div>
-    ${canShare ? `<button id="modal-share-btn" class="btn btn-rainbow" style="width:100%;">📤 OSの共有メニューでSNSに送る</button>` : ""}
-  `);
-
-  if (canShare) {
-    document.getElementById("modal-share-btn").onclick = async () => {
-      try {
-        await navigator.share({
-          files: [new File([blob], filename, { type: blob.type })],
-          title: "クソダサ・レインボーワードアート"
-        });
-      } catch (e) { /* キャンセル無視 */ }
-    };
-  }
-}
-
-async function exportStaticImage(format) {
-  showProgress(`🖼️ ${format.toUpperCase()}画像を生成中...`);
   try {
-    await document.fonts.ready;
-    updateProgress(25);
-    const fontCss = state.warpMode !== "none" ? await getEmbeddedFontCss(state.font, state.text) : "";
-    updateProgress(55);
-    const canvas = await captureFrameCanvas(performance.now() - startTime, fontCss, false, 1600);
-    updateProgress(85);
-
-    if (format === "jpeg") {
-      const out = document.createElement("canvas");
-      out.width = canvas.width;
-      out.height = canvas.height;
-      const ctx = out.getContext("2d");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, out.width, out.height);
-      ctx.drawImage(canvas, 0, 0);
-      const quality = state.retroFilter === "lowjpg" ? 0.15 : state.jpegQuality;
-      out.toBlob(blob => {
-        hideProgress();
-        triggerDownloadOrModal(blob, `kusodasa-${Date.now()}.jpg`, "JPEG画像の保存");
-      }, "image/jpeg", quality);
-    } else {
-      canvas.toBlob(blob => {
-        hideProgress();
-        triggerDownloadOrModal(blob, `kusodasa-${Date.now()}.png`, "PNG画像の保存");
-      }, "image/png");
-    }
-  } catch (e) {
-    hideProgress();
-    showToast("❌ 画像の生成に失敗しました");
-    console.error(e);
+    const rawCanvas = await domToCanvas(targetEl, {
+      scale,
+      backgroundColor: null,
+      fetchRequestInit: { mode: "cors" }
+    });
+    staging.remove();
+    return applyRetroPostFilter(rawCanvas);
+  } catch (err) {
+    staging.remove();
+    throw err;
   }
 }
 
-function createGifWorker() {
-  const workerCode = `
-    import { GIFEncoder, quantize, applyPalette } from "https://esm.sh/gifenc@1.0.3";
+// 簡易Bayerディザリング
+const BAYER_MATRIX = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5]
+];
 
-    const bayer = [
-      [ 0,  8,  2, 10],
-      [12,  4, 14,  6],
-      [ 3, 11,  1,  9],
-      [15,  7, 13,  5]
-    ];
-
-    function applyDither(data, width, height) {
-      const out = new Uint8ClampedArray(data);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const i = (y * width + x) * 4;
-          if (out[i + 3] < 128) continue;
-          const threshold = (bayer[y & 3][x & 3] - 7.5) * 1.6;
-          out[i]     = Math.min(255, Math.max(0, out[i] + threshold));
-          out[i + 1] = Math.min(255, Math.max(0, out[i + 1] + threshold));
-          out[i + 2] = Math.min(255, Math.max(0, out[i + 2] + threshold));
-        }
-      }
-      return out;
+function applyDitherToRgba(data, width, height) {
+  const out = new Uint8ClampedArray(data);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (out[i + 3] < 128) continue;
+      const threshold = (BAYER_MATRIX[y & 3][x & 3] - 7.5) * 1.6;
+      out[i]     = Math.min(255, Math.max(0, out[i] + threshold));
+      out[i + 1] = Math.min(255, Math.max(0, out[i + 1] + threshold));
+      out[i + 2] = Math.min(255, Math.max(0, out[i + 2] + threshold));
     }
-
-    self.onmessage = (e) => {
-      const { frames, width, height, delay, transparent, dither, maxColors } = e.data;
-      const gif = GIFEncoder();
-      frames.forEach((rgba, idx) => {
-        const raw = new Uint8ClampedArray(rgba);
-        const data = dither ? applyDither(raw, width, height) : raw;
-        const palette = quantize(data, maxColors || 256, { format: transparent ? "rgba4444" : "rgb565" });
-        const index = applyPalette(data, palette, { format: transparent ? "rgba4444" : "rgb565" });
-        let transparentIndex = -1;
-        if (transparent) {
-          transparentIndex = palette.findIndex(p => p[3] < 128);
-        }
-        gif.writeFrame(index, width, height, {
-          palette,
-          delay,
-          transparent: transparent && transparentIndex !== -1,
-          transparentIndex: transparentIndex !== -1 ? transparentIndex : 0
-        });
-        self.postMessage({ type: "progress", pct: ((idx + 1) / frames.length) * 100 });
-      });
-      gif.finish();
-      const bytes = gif.bytes();
-      self.postMessage({ type: "done", buffer: bytes.buffer }, [bytes.buffer]);
-    };
-  `;
-  const blob = new Blob([workerCode], { type: "application/javascript" });
-  return new Worker(URL.createObjectURL(blob), { type: "module" });
+  }
+  return out;
 }
 
 async function exportGifAnimation() {
@@ -1073,7 +921,7 @@ async function exportGifAnimation() {
     else fallbackBgColor = "#ffffff";
   }
 
-  showProgress("🎞️ コマ送りフレームを撮影中...");
+  showProgress("🎞️ GIFフレームを撮影・エンコード中...");
   await document.fonts.ready;
   const fps = 15;
   const delayMs = Math.round(1000 / fps);
@@ -1082,14 +930,21 @@ async function exportGifAnimation() {
 
   try {
     const fontCss = state.warpMode !== "none" ? await getEmbeddedFontCss(state.font, state.text) : "";
-    const frameBuffers = [];
-    let width = 0, height = 0;
+    // 0フレーム目で出力サイズを完全に確定させる
+    const firstCanvas = await captureFrameCanvas(0, fontCss, transparentMode, 640);
+    const width = Math.max(16, firstCanvas.width);
+    const height = Math.max(16, firstCanvas.height);
+
+    const gif = GIFEncoder();
+    const maxColors = state.retroFilter === "color16" ? 16 : 256;
+    const format = transparentMode ? "rgba4444" : "rgb565";
 
     for (let i = 0; i < totalFrames; i++) {
       if (isExportCancelled) { hideProgress(); return; }
-      const rawCanvas = await captureFrameCanvas(i * delayMs, fontCss, transparentMode, 640);
-      width = rawCanvas.width;
-      height = rawCanvas.height;
+
+      const rawCanvas = i === 0
+        ? firstCanvas
+        : await captureFrameCanvas(i * delayMs, fontCss, transparentMode, 640);
 
       const workCanvas = document.createElement("canvas");
       workCanvas.width = width;
@@ -1099,39 +954,42 @@ async function exportGifAnimation() {
         ctx.fillStyle = fallbackBgColor;
         ctx.fillRect(0, 0, width, height);
       }
-      ctx.drawImage(rawCanvas, 0, 0);
-      const imgData = ctx.getImageData(0, 0, width, height);
-      frameBuffers.push(imgData.data.buffer);
-      updateProgress(((i + 1) / totalFrames) * 50);
+      // 中央揃えで固定サイズCanvasに描画（フレーム間のサイズブレ防止）
+      const dx = Math.round((width - rawCanvas.width) / 2);
+      const dy = Math.round((height - rawCanvas.height) / 2);
+      ctx.drawImage(rawCanvas, dx, dy);
+
+      const rawRgba = ctx.getImageData(0, 0, width, height).data;
+      const rgba = state.gifDither ? applyDitherToRgba(rawRgba, width, height) : rawRgba;
+      const palette = quantize(rgba, maxColors, { format });
+      const index = applyPalette(rgba, palette, { format });
+
+      let transparentIndex = -1;
+      if (transparentMode) {
+        transparentIndex = palette.findIndex(p => p[3] < 128);
+      }
+
+      gif.writeFrame(index, width, height, {
+        palette,
+        delay: delayMs,
+        transparent: transparentMode && transparentIndex !== -1,
+        transparentIndex: transparentIndex !== -1 ? transparentIndex : 0
+      });
+
+      updateProgress(((i + 1) / totalFrames) * 95);
+      // メインスレッドのUI描画をブロックしないよう1フレームごとに譲る
+      await new Promise(r => setTimeout(r, 0));
     }
 
-    document.getElementById("progress-title").textContent = "🌈 インラインWorkerでGIF圧縮中...";
-    const worker = createGifWorker();
-    worker.postMessage({
-      frames: frameBuffers,
-      width,
-      height,
-      delay: delayMs,
-      transparent: transparentMode,
-      dither: state.gifDither,
-      maxColors: state.retroFilter === "color16" ? 16 : 256
-    }, frameBuffers);
-
-    worker.onmessage = (e) => {
-      if (isExportCancelled) { worker.terminate(); hideProgress(); return; }
-      if (e.data.type === "progress") {
-        updateProgress(50 + e.data.pct * 0.5);
-      } else if (e.data.type === "done") {
-        worker.terminate();
-        hideProgress();
-        const blob = new Blob([e.data.buffer], { type: "image/gif" });
-        triggerDownloadOrModal(blob, `kusodasa-${Date.now()}.gif`, "GIFアニメの保存");
-      }
-    };
+    gif.finish();
+    const bytes = gif.bytes();
+    hideProgress();
+    const blob = new Blob([bytes], { type: "image/gif" });
+    triggerDownloadOrModal(blob, `kusodasa-${Date.now()}.gif`, "GIFアニメの保存");
   } catch (err) {
     hideProgress();
-    showToast("❌ GIF生成中にエラーが発生しました");
-    console.error(err);
+    showToast(`❌ GIF生成失敗: ${err.message || "エラーが発生しました"}`);
+    console.error("GIF Export Error:", err);
   }
 }
 
@@ -1145,13 +1003,32 @@ async function exportMp4Video() {
   const fps = 20;
   const delayMs = 1000 / fps;
   const totalMs = getLoopDurationMs();
-  const totalFrames = Math.max(1, Math.round(totalMs / delayMs));
+  const totalFrames = Math.max(2, Math.round(totalMs / delayMs));
 
   try {
     const fontCss = state.warpMode !== "none" ? await getEmbeddedFontCss(state.font, state.text) : "";
     const firstCanvas = await captureFrameCanvas(0, fontCss, false, 640);
-    const width = firstCanvas.width % 2 === 0 ? firstCanvas.width : firstCanvas.width - 1;
-    const height = firstCanvas.height % 2 === 0 ? firstCanvas.height : firstCanvas.height - 1;
+
+    // H.264制約に合わせ最小64px以上・16の倍数に近い偶数サイズへ正規化
+    const rawW = Math.max(64, firstCanvas.width);
+    const rawH = Math.max(64, firstCanvas.height);
+    const width = rawW % 2 === 0 ? rawW : rawW + 1;
+    const height = rawH % 2 === 0 ? rawH : rawH + 1;
+
+    // ブラウザがサポートするH.264コーデックを順番に探索
+    const candidateCodecs = ["avc1.42001f", "avc1.4d002a", "avc1.640028", "avc1.42E01E"];
+    let selectedConfig = null;
+    for (const codec of candidateCodecs) {
+      const cfg = { codec, width, height, bitrate: 2_000_000, framerate: fps };
+      const support = await VideoEncoder.isConfigSupported(cfg);
+      if (support.supported) {
+        selectedConfig = cfg;
+        break;
+      }
+    }
+    if (!selectedConfig) {
+      throw new Error("このブラウザ環境ではH.264エンコードがサポートされていません");
+    }
 
     const muxer = new Muxer({
       target: new ArrayBufferTarget(),
@@ -1159,21 +1036,18 @@ async function exportMp4Video() {
       fastStart: "in-memory"
     });
 
+    let encodeError = null;
     const encoder = new VideoEncoder({
       output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-      error: e => console.error(e)
+      error: e => { encodeError = e; console.error(e); }
     });
 
-    encoder.configure({
-      codec: "avc1.42001f",
-      width,
-      height,
-      bitrate: 2_000_000,
-      framerate: fps
-    });
+    encoder.configure(selectedConfig);
 
     for (let i = 0; i < totalFrames; i++) {
       if (isExportCancelled) { hideProgress(); return; }
+      if (encodeError) throw encodeError;
+
       const raw = i === 0 ? firstCanvas : await captureFrameCanvas(i * delayMs, fontCss, false, 640);
       const c = document.createElement("canvas");
       c.width = width;
@@ -1181,12 +1055,16 @@ async function exportMp4Video() {
       const ctx = c.getContext("2d");
       ctx.fillStyle = state.bgMode === "transparent" ? "#000000" : "#ffffff";
       ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(raw, 0, 0, width, height);
+
+      const dx = Math.round((width - raw.width) / 2);
+      const dy = Math.round((height - raw.height) / 2);
+      ctx.drawImage(raw, dx, dy);
 
       const frame = new VideoFrame(c, { timestamp: Math.round(i * delayMs * 1000) });
       encoder.encode(frame, { keyFrame: i % 20 === 0 });
       frame.close();
       updateProgress(((i + 1) / totalFrames) * 90);
+      await new Promise(r => setTimeout(r, 0));
     }
 
     await encoder.flush();
@@ -1197,8 +1075,8 @@ async function exportMp4Video() {
     triggerDownloadOrModal(blob, `kusodasa-${Date.now()}.mp4`, "MP4動画の保存");
   } catch (err) {
     hideProgress();
-    showToast("❌ MP4エンコードに失敗しました。GIF保存をお試しください。");
-    console.error(err);
+    showToast(`❌ MP4出力失敗: ${err.message || "GIF保存をお試しください"}`);
+    console.error("MP4 Export Error:", err);
   }
 }
 
