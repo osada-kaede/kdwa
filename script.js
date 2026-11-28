@@ -18,6 +18,18 @@ const FONT_REGISTRY = {
     cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/rocknroll-one@5.0.1/index.min.css",
     binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/rocknrollone/RocknRollOne-Regular.ttf"
   },
+  "Yuji Syuku": {
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/yuji-syuku@5.0.1/index.min.css",
+    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/yujisyuku/YujiSyuku-Regular.ttf"
+  },
+  "Hachi Maru Pop": {
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/hachi-maru-pop@5.0.1/index.min.css",
+    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/hachimarupop/HachiMaruPop-Regular.ttf"
+  },
+  "DotGothic16": {
+    cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/dotgothic16@5.0.1/index.min.css",
+    binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/dotgothic16/DotGothic16-Regular.ttf"
+  },
   "Noto Sans JP": {
     cssUrl: "https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-jp@5.0.1/index.min.css",
     binaryUrl: "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
@@ -43,6 +55,15 @@ const HEISEI_MEMES = [
 
 const fontBufferCache = new Map();
 
+// テキスト実測用オフスクリーンCanvas
+const measureCanvas = document.createElement("canvas");
+const measureCtx = measureCanvas.getContext("2d");
+
+function measureLinePixelWidth(text, fontFamily, fontSize) {
+  measureCtx.font = `900 ${fontSize}px '${fontFamily}', sans-serif`;
+  return measureCtx.measureText(text).width;
+}
+
 // ==========================================
 // 2. トータルプリセット定義
 // ==========================================
@@ -57,7 +78,7 @@ const PRESETS = {
     rainbowAnim: "none", rainbowSpeed: 2.0,
     motionAnim: "none", subMotion: "none", motionSpeed: 2.0, easing: "linear",
     bgMode: "transparent", bgScale: 100, bgSpeed: 3.0, bgColor1: "#000080", bgColor2: "#008080",
-    borderStyle: "none", stampMode: "none"
+    borderStyle: "none", stampMode: "none", counterMode: "none"
   },
   gaming: {
     rainbowMode: "cyber", solidColor: "#ff0055", angle: 45, repeat: 2, hardStop: false,
@@ -69,7 +90,7 @@ const PRESETS = {
     rainbowAnim: "hue", rainbowSpeed: 0.4,
     motionAnim: "pulse", subMotion: "shake", motionSpeed: 0.8, easing: "linear",
     bgMode: "solid", bgScale: 100, bgSpeed: 3.0, bgColor1: "#000000", bgColor2: "#111111",
-    borderStyle: "rainbow", stampMode: "new"
+    borderStyle: "rainbow", stampMode: "new", counterMode: "none"
   },
   kiriban: {
     rainbowMode: "vivid", solidColor: "#ff0055", angle: 0, repeat: 1, hardStop: true,
@@ -81,7 +102,7 @@ const PRESETS = {
     rainbowAnim: "charWave", rainbowSpeed: 1.2,
     motionAnim: "none", subMotion: "bounce", motionSpeed: 1.5, easing: "bounce",
     bgMode: "space", bgScale: 100, bgSpeed: 4.0, bgColor1: "#000022", bgColor2: "#000044",
-    borderStyle: "ridge", stampMode: "kiriban"
+    borderStyle: "ridge", stampMode: "kiriban", counterMode: "bottom"
   },
   pachinko: {
     rainbowMode: "metallic", solidColor: "#ffd700", angle: 135, repeat: 3, hardStop: true,
@@ -93,7 +114,7 @@ const PRESETS = {
     rainbowAnim: "hue", rainbowSpeed: 0.6,
     motionAnim: "pulse", subMotion: "none", motionSpeed: 1.2, easing: "easeInOut",
     bgMode: "sunburst", bgScale: 150, bgSpeed: 2.5, bgColor1: "#ff0000", bgColor2: "#ffff00",
-    borderStyle: "rainbow", stampMode: "fire"
+    borderStyle: "rainbow", stampMode: "fire", counterMode: "none"
   },
   void3d: {
     rainbowMode: "pastel", solidColor: "#a5f3fc", angle: 90, repeat: 1, hardStop: false,
@@ -105,12 +126,12 @@ const PRESETS = {
     rainbowAnim: "flow", rainbowSpeed: 1.8,
     motionAnim: "rotateY", subMotion: "none", motionSpeed: 4.0, easing: "linear",
     bgMode: "grad2", bgScale: 100, bgSpeed: 3.0, bgColor1: "#1e3a8a", bgColor2: "#3b82f6",
-    borderStyle: "groove", stampMode: "none"
+    borderStyle: "groove", stampMode: "none", counterMode: "none"
   }
 };
 
 // ==========================================
-// 3. 状態管理 & ロック状態 & Undo履歴 & ビューポート
+// 3. 状態管理 & 短縮URL圧縮マッピング & 履歴
 // ==========================================
 let state = {
   text: "祝！キリ番10000HIT達成！！",
@@ -120,12 +141,56 @@ let state = {
   jpegQuality: 0.85,
   gifDuration: "auto",
   gifDither: true,
+  retroFilter: "none",
   bgImageDataUri: null,
   imgSaturate: true,
   imgMosaic: false,
   imgRainbow: false,
+  counterMode: "none",
+  counterNum: "001234",
+  freeStamps: [], // [{ id, text, x, y, rot }]
   ...PRESETS.excel97
 };
+
+// 短縮URL用キー辞書
+const SHORT_KEY_MAP = {
+  text: "t", canvasSize: "cs", customW: "cw", customH: "ch",
+  rainbowMode: "rm", solidColor: "sc", angle: "an", repeat: "rp", hardStop: "hs",
+  rainbowStroke: "rs", rainbowExtrude: "re", font: "fn", size: "sz", lineHeight: "lh",
+  offsetX: "ox", offsetY: "oy", vertical: "vt", stroke: "st", strokeColor: "stc",
+  tripleStroke: "ts", extrude: "ex", extrudeColor: "exc", shadowDist: "sd",
+  shadowBlur: "sb", shadowColor: "shc", warpMode: "wm", warpAmount: "wa",
+  skew: "sk", scaleX: "sx", perspective: "pr", rainbowAnim: "ra", rainbowSpeed: "rsp",
+  motionAnim: "ma", subMotion: "sm", motionSpeed: "msp", easing: "ea",
+  bgMode: "bm", bgScale: "bs", bgSpeed: "bsp", bgColor1: "bc1", bgColor2: "bc2",
+  borderStyle: "bd", stampMode: "stm", counterMode: "cm", counterNum: "cn",
+  freeStamps: "fs", retroFilter: "rf"
+};
+
+function encodeCompactState(st) {
+  const compact = {};
+  for (const [k, shortK] of Object.entries(SHORT_KEY_MAP)) {
+    if (st[k] !== undefined) compact[shortK] = st[k];
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(compact));
+  let bin = "";
+  bytes.forEach(b => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeCompactState(hashStr) {
+  const b64 = hashStr.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const parsed = JSON.parse(new TextDecoder().decode(bytes));
+  const reverseMap = Object.fromEntries(Object.entries(SHORT_KEY_MAP).map(([k, v]) => [v, k]));
+  const restored = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    restored[reverseMap[k] || k] = v;
+  }
+  return restored;
+}
 
 const locks = {
   text: false,
@@ -142,7 +207,10 @@ const viewport = {
   panY: 0,
   isDragging: false,
   dragStartX: 0,
-  dragStartY: 0
+  dragStartY: 0,
+  draggingStampId: null,
+  stampOffsetX: 0,
+  stampOffsetY: 0
 };
 
 const undoStack = [];
@@ -337,7 +405,7 @@ function renderAtTime(tMs, options = {}) {
     }
   }
 
-  // 平成スタンプ装飾
+  // 平成固定スタンプ装飾
   let stampHtml = "";
   const blink = Math.floor(bgProgress * 4) % 2 === 0;
   if (state.stampMode === "new") {
@@ -356,6 +424,28 @@ function renderAtTime(tMs, options = {}) {
     stampHtml = `<div style="position:absolute;bottom:2px;left:0;right:0;text-align:center;z-index:5;font-size:22px;letter-spacing:6px;transform:scaleY(${scaleFire.toFixed(2)});pointer-events:none;">🔥🔥🔥🔥🔥</div>`;
   }
 
+  // 自由配置スタンプ描画
+  const freeStampsHtml = (state.freeStamps || []).map(st => {
+    const isHanko = st.text.startsWith("【");
+    const style = isHanko
+      ? `border:3px solid #ef4444;color:#ef4444;background:rgba(255,255,255,0.85);padding:2px 6px;border-radius:4px;font-family:'Yuji Syuku',serif;`
+      : `background:#ffff00;color:#ff0000;border:2px outset #ffffff;padding:2px 8px;text-shadow:1px 1px 0 #000;font-family:'Dela Gothic One',sans-serif;`;
+    return `<div class="free-stamp-item" data-stamp-id="${st.id}" style="position:absolute;left:${st.x}px;top:${st.y}px;z-index:8;font-size:15px;font-weight:900;transform:rotate(${st.rot}deg);white-space:nowrap;${style}">${escapeHtml(st.text)}</div>`;
+  }).join("");
+
+  // 平成アクセスカウンターHTML
+  let counterHtml = "";
+  if (state.counterMode && state.counterMode !== "none") {
+    const digits = escapeHtml(state.counterNum || "001234").split("").map(d =>
+      `<span style="display:inline-block;background:#000;color:#00ff00;font-family:'DotGothic16',monospace;font-size:14px;padding:1px 4px;border:1px inset #555;margin:0 1px;">${d}</span>`
+    ).join("");
+    counterHtml = `
+      <div style="text-align:center;font-size:11px;font-weight:bold;color:#fff;background:rgba(0,0,0,0.75);padding:3px 10px;border:2px ridge #999;border-radius:4px;margin:4px 0;font-family:sans-serif;">
+        あなたは ${digits} 人目の訪問者です
+      </div>
+    `;
+  }
+
   const disableDropShadow = options.noBlurShadow === true;
 
   let borderStyle = "";
@@ -363,13 +453,18 @@ function renderAtTime(tMs, options = {}) {
   else if (state.borderStyle === "groove") borderStyle = "border: 10px groove #00ffff;";
   else if (state.borderStyle === "rainbow") borderStyle = `border: 10px solid hsl(${Math.round(bgProgress * 360)}, 100%, 50%);`;
 
-  let sizeStyle = "padding: 28px 40px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden;";
+  let sizeStyle = "padding: 28px 40px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;";
   if (state.canvasSize !== "auto") {
     const [w, h] = state.canvasSize === "custom"
       ? [Math.max(32, state.customW), Math.max(32, state.customH)]
       : state.canvasSize.split("x").map(Number);
-    sizeStyle = `width: ${w}px; height: ${h}px; display: flex; align-items: center; justify-content: center; overflow: hidden;`;
+    sizeStyle = `width: ${w}px; height: ${h}px; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden;`;
   }
+
+  // プレビュー用CRT走査線オーバーレイ
+  const crtOverlay = state.retroFilter === "crt"
+    ? `<div style="position:absolute;inset:0;z-index:15;pointer-events:none;background:repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0px, rgba(0,0,0,0.28) 1px, transparent 1px, transparent 3px);"></div>`
+    : "";
 
   const grad = buildGradientCSS(state);
   const isTex = state.rainbowMode.startsWith("tex_");
@@ -387,7 +482,11 @@ function renderAtTime(tMs, options = {}) {
     <div id="wordart-canvas-box" style="position:relative; ${sizeStyle} ${bgStyle} ${borderStyle} box-sizing:border-box;">
       ${bgLayerHtml}
       ${stampHtml}
+      ${freeStampsHtml}
+      ${state.counterMode === "top" ? `<div style="position:relative;z-index:4;">${counterHtml}</div>` : ""}
       <div style="position:relative; z-index:2;">${innerContent}</div>
+      ${state.counterMode === "bottom" ? `<div style="position:relative;z-index:4;">${counterHtml}</div>` : ""}
+      ${crtOverlay}
     </div>
   `;
 }
@@ -461,12 +560,15 @@ function buildHtmlWordArt(s, transformStr, hueDeg, grad, bgSize, bgPos, colorPro
 function buildSvgWordArt(s, transformStr, hueDeg, colorProgress, embeddedFontCss, disableDropShadow) {
   const lines = s.text.split("\n");
   const lineHeight = s.size * s.lineHeight;
-  const maxChars = Math.max(1, ...lines.map(l => l.length));
-  const width = Math.max(360, maxChars * s.size * 1.15 + 80);
-  const height = lines.length * lineHeight + Math.abs(s.warpAmount) * 2.2 + s.size + 40;
+  // 実測テキスト幅 + 押し出し・輪郭の安全余白を確保して見切れを防止
+  const measuredWidths = lines.map(l => measureLinePixelWidth(l, s.font, s.size));
+  const maxMeasured = Math.max(240, ...measuredWidths);
+  const padX = s.stroke * 2 + s.extrude + 90;
+  const width = Math.ceil(maxMeasured + padX * 2);
   const curve = s.warpAmount * 1.8;
+  const padY = Math.abs(curve) * 1.2 + s.extrude + s.stroke + 40;
+  const height = Math.ceil(lines.length * lineHeight + padY * 2);
 
-  // repeat と hardStop に完全対応した SVG stop 生成
   const stopsHtml = getGradientStops(s).map(st =>
     `<stop offset="${st.pct}%" stop-color="${st.color}" />`
   ).join("");
@@ -479,16 +581,15 @@ function buildSvgWordArt(s, transformStr, hueDeg, colorProgress, embeddedFontCss
   let globalCharIdx = 0;
 
   lines.forEach((line, idx) => {
-    const yBase = s.size + Math.abs(curve) * 0.65 + idx * lineHeight;
+    const yBase = s.size + padY * 0.65 + idx * lineHeight;
     const pathId = `kuso-path-${idx}`;
     const textGroupId = `kuso-text-${idx}`;
     const d = s.warpMode === "arch"
-      ? `M 30,${yBase} Q ${width / 2},${yBase - curve * 2} ${width - 30},${yBase}`
-      : `M 30,${yBase} Q ${width * 0.25},${yBase - curve} ${width * 0.5},${yBase} T ${width - 30},${yBase}`;
+      ? `M ${padX * 0.4},${yBase} Q ${width / 2},${yBase - curve * 2} ${width - padX * 0.4},${yBase}`
+      : `M ${padX * 0.4},${yBase} Q ${width * 0.25},${yBase - curve} ${width * 0.5},${yBase} T ${width - padX * 0.4},${yBase}`;
 
     pathsHtml += `<path id="${pathId}" d="${d}" fill="none" />`;
 
-    // 三重線（tripleStroke）の背面白枠
     if (s.tripleStroke && s.stroke > 0) {
       tripleUsesHtml += `<use href="#${textGroupId}" fill="none" stroke="#ffffff" stroke-width="${s.stroke * 2 + 8}" paint-order="stroke fill" />`;
     }
@@ -501,7 +602,6 @@ function buildSvgWordArt(s, transformStr, hueDeg, colorProgress, embeddedFontCss
     const strokeAttr = s.rainbowStroke ? "url(#kuso-stroke-grad)" : s.strokeColor;
     const fillAttr = s.rainbowAnim === "charWave" ? "#ff0055" : "url(#kuso-rainbow-grad)";
 
-    // 1文字ずつウェーブ虹対応
     const lineBodyHtml = s.rainbowAnim === "charWave"
       ? line.split("").map(ch => {
           const charHue = Math.round(((globalCharIdx * 35) + colorProgress * 360) % 360);
@@ -555,7 +655,7 @@ function escapeHtml(str) {
 }
 
 // ==========================================
-// 6. コピペ用 HTML/CSS/JS コード生成（立体影・多重線・モーション完全対応）
+// 6. コピペ用 HTML/CSS/SVG コード生成（SVG変形・三重線・全モーション対応）
 // ==========================================
 function generateExportCode() {
   const suffix = Math.random().toString(36).substring(2, 6);
@@ -592,6 +692,12 @@ function generateExportCode() {
   } else if (state.motionAnim === "rotateY") {
     keyframeCss += `@keyframes kuso-roty-${suffix} { 0% { transform: perspective(600px) rotateY(0deg); } 100% { transform: perspective(600px) rotateY(360deg); } }\n`;
     wrapAnimCss = `animation: kuso-roty-${suffix} ${state.motionSpeed}s linear infinite;`;
+  } else if (state.motionAnim === "rotateX") {
+    keyframeCss += `@keyframes kuso-rotx-${suffix} { 0% { transform: perspective(600px) rotateX(0deg); } 100% { transform: perspective(600px) rotateX(360deg); } }\n`;
+    wrapAnimCss = `animation: kuso-rotx-${suffix} ${state.motionSpeed}s linear infinite;`;
+  } else if (state.motionAnim === "drill") {
+    keyframeCss += `@keyframes kuso-drill-${suffix} { 0% { transform: perspective(600px) rotateY(0deg) rotateZ(0deg); } 100% { transform: perspective(600px) rotateY(720deg) rotateZ(360deg); } }\n`;
+    wrapAnimCss = `animation: kuso-drill-${suffix} ${state.motionSpeed}s linear infinite;`;
   } else if (state.motionAnim === "pulse") {
     keyframeCss += `@keyframes kuso-pulse-${suffix} { 0%,100% { transform: scale(1); } 50% { transform: scale(1.2); } }\n`;
     wrapAnimCss = `animation: kuso-pulse-${suffix} ${state.motionSpeed}s ease-in-out infinite;`;
@@ -612,6 +718,23 @@ function generateExportCode() {
   const textBody = needJs
     ? state.text.split("").map(c => c === "\n" ? "<br>" : `<span class="${cls}-char">${escapeHtml(c)}</span>`).join("")
     : lines;
+
+  // アーチ・ウェーブ時はSVG要素をそのままHTML内に埋め込む
+  let innerHtmlBlock = "";
+  if (state.warpMode !== "none") {
+    const svgMarkup = buildSvgWordArt(state, "none", 0, 0, "", false);
+    innerHtmlBlock = `<div class="${cls}-stage">${svgMarkup}</div>`;
+  } else {
+    const tripleLayer = state.tripleStroke && state.stroke > 0
+      ? `<div class="${cls}-triple" aria-hidden="true">${lines}</div>`
+      : "";
+    innerHtmlBlock = `
+  <div class="${cls}-stage">
+    ${tripleLayer}
+    <div class="${cls}-back" aria-hidden="true">${lines}</div>
+    <div class="${cls}-front">${textBody}</div>
+  </div>`;
+  }
 
   const code = `<!-- クソダサ・レインボーワードアート -->
 <link rel="stylesheet" href="${fontInfo.cssUrl}">
@@ -635,6 +758,19 @@ function generateExportCode() {
     transform: translate(${state.offsetX}px, ${state.offsetY}px) skewX(${state.skew}deg) scaleX(${state.scaleX});
     ${state.vertical ? "writing-mode: vertical-rl; text-orientation: upright;" : ""}
     ${wrapAnimCss}
+  }
+  .${cls}-triple {
+    position: absolute;
+    inset: 0;
+    font-family: '${state.font}', sans-serif;
+    font-size: ${state.size}px;
+    font-weight: 900;
+    line-height: ${state.lineHeight};
+    text-align: center;
+    white-space: pre-wrap;
+    color: transparent;
+    -webkit-text-stroke: ${state.stroke * 2 + 8}px #ffffff;
+    paint-order: stroke fill;
   }
   .${cls}-back {
     font-family: '${state.font}', sans-serif;
@@ -661,11 +797,7 @@ function generateExportCode() {
     ${animCss}
   }
 </style>
-<div class="${cls}-wrap">
-  <div class="${cls}-stage">
-    <div class="${cls}-back" aria-hidden="true">${lines}</div>
-    <div class="${cls}-front">${textBody}</div>
-  </div>
+<div class="${cls}-wrap">${innerHtmlBlock}
 </div>${jsSnippet}`;
 
   const out = document.getElementById("code-output");
@@ -715,8 +847,45 @@ async function getEmbeddedFontCss(fontName, text) {
 }
 
 // ==========================================
-// 8. 静止画・GIF（ディザリング対応）・MP4書き出しエンジン
+// 8. 平成劣化フィルター後処理 & 書き出しエンジン
 // ==========================================
+function applyRetroPostFilter(sourceCanvas) {
+  if (state.retroFilter === "none" || state.retroFilter === "crt") return sourceCanvas;
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const out = document.createElement("canvas");
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext("2d");
+
+  if (state.retroFilter === "lowjpg") {
+    // 縮小拡大で低画質ブロックノイズを再現
+    const tmp = document.createElement("canvas");
+    tmp.width = Math.max(16, Math.round(w * 0.35));
+    tmp.height = Math.max(16, Math.round(h * 0.35));
+    tmp.getContext("2d").drawImage(sourceCanvas, 0, 0, tmp.width, tmp.height);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, w, h);
+    return out;
+  }
+
+  if (state.retroFilter === "color16") {
+    // 16色相当のポスタライズ減色処理
+    ctx.drawImage(sourceCanvas, 0, 0);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 128) continue;
+      d[i] = Math.round(d[i] / 85) * 85;
+      d[i + 1] = Math.round(d[i + 1] / 85) * 85;
+      d[i + 2] = Math.round(d[i + 2] / 85) * 85;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return out;
+  }
+  return sourceCanvas;
+}
+
 function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
 function lcm(a, b) { return (a * b) / gcd(a, b); }
 
@@ -743,12 +912,12 @@ async function captureFrameCanvas(tMs, embeddedFontCss, noBlurShadow = false, ma
   const rect = targetEl.getBoundingClientRect();
   const scale = Math.min(1, maxDim / Math.max(rect.width || 1, rect.height || 1));
 
-  const canvas = await domToCanvas(targetEl, {
+  const rawCanvas = await domToCanvas(targetEl, {
     scale,
     backgroundColor: null
   });
   staging.remove();
-  return canvas;
+  return applyRetroPostFilter(rawCanvas);
 }
 
 function showProgress(title) {
@@ -817,10 +986,11 @@ async function exportStaticImage(format) {
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, out.width, out.height);
       ctx.drawImage(canvas, 0, 0);
+      const quality = state.retroFilter === "lowjpg" ? 0.15 : state.jpegQuality;
       out.toBlob(blob => {
         hideProgress();
         triggerDownloadOrModal(blob, `kusodasa-${Date.now()}.jpg`, "JPEG画像の保存");
-      }, "image/jpeg", state.jpegQuality);
+      }, "image/jpeg", quality);
     } else {
       canvas.toBlob(blob => {
         hideProgress();
@@ -838,7 +1008,6 @@ function createGifWorker() {
   const workerCode = `
     import { GIFEncoder, quantize, applyPalette } from "https://esm.sh/gifenc@1.0.3";
 
-    // 簡易Bayerディザリング（高速かつ自然なグラデ再現）
     const bayer = [
       [ 0,  8,  2, 10],
       [12,  4, 14,  6],
@@ -862,12 +1031,12 @@ function createGifWorker() {
     }
 
     self.onmessage = (e) => {
-      const { frames, width, height, delay, transparent, dither } = e.data;
+      const { frames, width, height, delay, transparent, dither, maxColors } = e.data;
       const gif = GIFEncoder();
       frames.forEach((rgba, idx) => {
         const raw = new Uint8ClampedArray(rgba);
         const data = dither ? applyDither(raw, width, height) : raw;
-        const palette = quantize(data, 256, { format: transparent ? "rgba4444" : "rgb565" });
+        const palette = quantize(data, maxColors || 256, { format: transparent ? "rgba4444" : "rgb565" });
         const index = applyPalette(data, palette, { format: transparent ? "rgba4444" : "rgb565" });
         let transparentIndex = -1;
         if (transparent) {
@@ -944,7 +1113,8 @@ async function exportGifAnimation() {
       height,
       delay: delayMs,
       transparent: transparentMode,
-      dither: state.gifDither
+      dither: state.gifDither,
+      maxColors: state.retroFilter === "color16" ? 16 : 256
     }, frameBuffers);
 
     worker.onmessage = (e) => {
@@ -1033,7 +1203,7 @@ async function exportMp4Video() {
 }
 
 // ==========================================
-// 9. マイプリセット (localStorage) & Auto-Fit & UI同期
+// 9. マイプリセット & Auto-Fit & UI同期
 // ==========================================
 const MY_PRESET_KEY = "kusodasa_my_presets_v1";
 
@@ -1103,6 +1273,7 @@ function syncUIFromState() {
   document.getElementById("wrap-custom-size").hidden = state.canvasSize !== "custom";
   setVal("ctrl-custom-w", state.customW);
   setVal("ctrl-custom-h", state.customH);
+  setVal("ctrl-retro-filter", state.retroFilter);
 
   setVal("ctrl-line-height", state.lineHeight); setTxt("val-line-height", state.lineHeight);
   setVal("ctrl-size", state.size); setTxt("val-size", state.size);
@@ -1158,15 +1329,32 @@ function syncUIFromState() {
   setChk("ctrl-img-rainbow", state.imgRainbow);
   setVal("ctrl-border-style", state.borderStyle);
   setVal("ctrl-stamp-mode", state.stampMode);
+  setVal("ctrl-counter-mode", state.counterMode);
+  setVal("ctrl-counter-num", state.counterNum);
+  setTxt("free-stamp-list", `現在配置中の自由スタンプ: ${(state.freeStamps || []).length}個`);
 
   generateExportCode();
 }
 
 // ==========================================
-// 10. プレビュービューポート操作
+// 10. プレビュービューポート操作 & 自由スタンプドラッグ
 // ==========================================
 function initViewportInteractions() {
   const stage = document.getElementById("preview-stage");
+
+  // 市松模様背景の3段階切替
+  const checkerModes = [
+    { cls: "checker-light", label: "🏁 背景: 白市松" },
+    { cls: "checker-dark", label: "🏁 背景: 黒市松" },
+    { cls: "checker-solid-dark", label: "⬛ 背景: 漆黒" }
+  ];
+  let checkerIdx = 0;
+  document.getElementById("btn-checker-toggle").addEventListener("click", (e) => {
+    stage.classList.remove(checkerModes[checkerIdx].cls);
+    checkerIdx = (checkerIdx + 1) % checkerModes.length;
+    stage.classList.add(checkerModes[checkerIdx].cls);
+    e.target.textContent = checkerModes[checkerIdx].label;
+  });
 
   const setZoom = (newZoom) => {
     viewport.zoom = Math.max(0.25, Math.min(3.0, Number(newZoom.toFixed(2))));
@@ -1188,28 +1376,54 @@ function initViewportInteractions() {
     setZoom(viewport.zoom + delta);
   }, { passive: false });
 
-  const onPointerDown = (clientX, clientY) => {
+  const onPointerDown = (target, clientX, clientY) => {
+    const stampEl = target.closest?.(".free-stamp-item");
+    if (stampEl) {
+      pushUndo();
+      const id = stampEl.dataset.stampId;
+      const st = state.freeStamps.find(item => item.id === id);
+      if (st) {
+        viewport.draggingStampId = id;
+        viewport.stampOffsetX = clientX / viewport.zoom - st.x;
+        viewport.stampOffsetY = clientY / viewport.zoom - st.y;
+        return;
+      }
+    }
     viewport.isDragging = true;
     viewport.dragStartX = clientX - viewport.panX;
     viewport.dragStartY = clientY - viewport.panY;
   };
+
   const onPointerMove = (clientX, clientY) => {
+    if (viewport.draggingStampId) {
+      const st = state.freeStamps.find(item => item.id === viewport.draggingStampId);
+      if (st) {
+        st.x = Math.round(clientX / viewport.zoom - viewport.stampOffsetX);
+        st.y = Math.round(clientY / viewport.zoom - viewport.stampOffsetY);
+        renderAtTime(performance.now() - startTime);
+      }
+      return;
+    }
     if (!viewport.isDragging) return;
     viewport.panX = clientX - viewport.dragStartX;
     viewport.panY = clientY - viewport.dragStartY;
     updateViewportTransform();
   };
-  const onPointerUp = () => { viewport.isDragging = false; };
 
-  stage.addEventListener("mousedown", e => onPointerDown(e.clientX, e.clientY));
+  const onPointerUp = () => {
+    viewport.isDragging = false;
+    viewport.draggingStampId = null;
+  };
+
+  stage.addEventListener("mousedown", e => onPointerDown(e.target, e.clientX, e.clientY));
   window.addEventListener("mousemove", e => onPointerMove(e.clientX, e.clientY));
   window.addEventListener("mouseup", onPointerUp);
 
   stage.addEventListener("touchstart", e => {
-    if (e.touches.length === 1) onPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+    if (e.touches.length === 1) onPointerDown(e.target, e.touches[0].clientX, e.touches[0].clientY);
   }, { passive: true });
   stage.addEventListener("touchmove", e => {
-    if (e.touches.length === 1 && viewport.isDragging) {
+    if (e.touches.length === 1 && (viewport.isDragging || viewport.draggingStampId)) {
       onPointerMove(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
@@ -1232,14 +1446,19 @@ function init() {
     if (shareBtn) shareBtn.hidden = false;
   }
 
-  if (location.hash.startsWith("#config=")) {
+  // 短縮URL(#c=)および旧URL(#config=)両対応で復元
+  if (location.hash.startsWith("#c=")) {
+    try {
+      const restored = decodeCompactState(location.hash.slice(3));
+      state = { ...state, ...restored, bgImageDataUri: null };
+    } catch (e) { console.warn("短縮URL復元失敗", e); }
+  } else if (location.hash.startsWith("#config=")) {
     try {
       const decoded = JSON.parse(decodeURIComponent(atob(location.hash.slice(8))));
       state = { ...state, ...decoded, bgImageDataUri: null };
     } catch (e) { console.warn("URL復元失敗", e); }
   }
 
-  // スライダー操作開始時に1回だけUndo履歴を保存
   const bind = (id, key, type = "str") => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1250,6 +1469,17 @@ function init() {
       syncUIFromState();
       renderAtTime(performance.now() - startTime);
     });
+    // スライダーのダブルクリックで初期値にリセット
+    if (el.type === "range" && el.dataset.default !== undefined) {
+      el.addEventListener("dblclick", () => {
+        pushUndo();
+        el.value = el.dataset.default;
+        state[key] = Number(el.dataset.default);
+        syncUIFromState();
+        renderAtTime(performance.now() - startTime);
+        showToast(`🔄 初期値 (${el.dataset.default}) に戻しました`);
+      });
+    }
   };
 
   bind("ctrl-text", "text");
@@ -1260,6 +1490,7 @@ function init() {
   bind("ctrl-jpeg-quality", "jpegQuality", "num");
   bind("ctrl-gif-duration", "gifDuration");
   bind("ctrl-gif-dither", "gifDither", "bool");
+  bind("ctrl-retro-filter", "retroFilter");
   bind("ctrl-line-height", "lineHeight", "num");
   bind("ctrl-size", "size", "num");
   bind("ctrl-offset-x", "offsetX", "num");
@@ -1301,9 +1532,37 @@ function init() {
   bind("ctrl-img-rainbow", "imgRainbow", "bool");
   bind("ctrl-border-style", "borderStyle");
   bind("ctrl-stamp-mode", "stampMode");
+  bind("ctrl-counter-mode", "counterMode");
+  bind("ctrl-counter-num", "counterNum");
 
   document.getElementById("ctrl-jpeg-quality").addEventListener("input", e => {
     document.getElementById("val-jpeg-quality").textContent = Math.round(e.target.value * 100);
+  });
+
+  // 自由スタンプ追加・全消去
+  document.getElementById("btn-add-free-stamp").addEventListener("click", () => {
+    pushUndo();
+    const text = document.getElementById("ctrl-free-stamp-type").value;
+    state.freeStamps = state.freeStamps || [];
+    state.freeStamps.push({
+      id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      text,
+      x: 20 + state.freeStamps.length * 18,
+      y: 20 + state.freeStamps.length * 18,
+      rot: Math.floor(Math.random() * 24) - 12
+    });
+    syncUIFromState();
+    renderAtTime(performance.now() - startTime);
+    showToast(`🏷️ スタンプ「${text}」を追加しました（ドラッグで移動）`);
+  });
+
+  document.getElementById("btn-clear-free-stamps").addEventListener("click", () => {
+    if (!state.freeStamps?.length) return;
+    pushUndo();
+    state.freeStamps = [];
+    syncUIFromState();
+    renderAtTime(performance.now() - startTime);
+    showToast("🗑️ 自由スタンプをすべて消去しました");
   });
 
   // ロックボタン制御
@@ -1374,14 +1633,16 @@ function init() {
     });
   });
 
-  // 画像アップロード
+  // 画像アップロード（ObjectURL自動解放付き）
   document.getElementById("btn-trigger-upload").addEventListener("click", () => document.getElementById("ctrl-bg-file").click());
   document.getElementById("ctrl-bg-file").addEventListener("change", e => {
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) { showToast("⚠️ 10MB以下の画像を選択してください"); return; }
+    const objUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
+      URL.revokeObjectURL(objUrl);
       pushUndo();
       const maxDim = 1280;
       let { width, height } = img;
@@ -1396,13 +1657,22 @@ function init() {
       state.bgImageDataUri = c.toDataURL("image/jpeg", 0.85);
       syncUIFromState();
     };
-    img.src = URL.createObjectURL(file);
+    img.onerror = () => URL.revokeObjectURL(objUrl);
+    img.src = objUrl;
   });
 
-  document.getElementById("ctrl-preset").addEventListener("change", e => {
+  const applyPresetByKey = (key) => {
+    if (!PRESETS[key]) return;
     pushUndo();
-    state = { ...state, ...PRESETS[e.target.value] };
+    state = { ...state, ...PRESETS[key] };
     syncUIFromState();
+    renderAtTime(performance.now() - startTime);
+  };
+
+  document.getElementById("ctrl-preset").addEventListener("change", e => applyPresetByKey(e.target.value));
+  document.getElementById("btn-reapply-preset").addEventListener("click", () => {
+    applyPresetByKey(document.getElementById("ctrl-preset").value);
+    showToast("✨ プリセットを再適用しました");
   });
 
   // ロック考慮型ランダム生成
@@ -1442,6 +1712,7 @@ function init() {
       next.bgSpeed = Number((Math.random() * 4.0 + 0.8).toFixed(1));
       next.borderStyle = pick(["none", "ridge", "groove", "rainbow"]);
       next.stampMode = pick(["none", "new", "construction", "kiriban", "fire"]);
+      next.counterMode = pick(["none", "none", "bottom"]);
     }
 
     state = next;
@@ -1461,20 +1732,51 @@ function init() {
   document.getElementById("btn-reset").addEventListener("click", () => {
     pushUndo();
     const p = document.getElementById("ctrl-preset").value;
-    state = { ...state, ...PRESETS[p], bgImageDataUri: null };
+    state = { ...state, ...PRESETS[p], bgImageDataUri: null, freeStamps: [], retroFilter: "none" };
     syncUIFromState();
   });
 
   document.getElementById("btn-autofit").addEventListener("click", autoFitFontSize);
 
+  // 短縮URL共有
   document.getElementById("btn-share").addEventListener("click", async () => {
-    const { bgImageDataUri, ...shareable } = state;
-    const encoded = btoa(encodeURIComponent(JSON.stringify(shareable)));
-    const url = `${location.origin}${location.pathname}#config=${encoded}`;
+    const encoded = encodeCompactState(state);
+    const url = `${location.origin}${location.pathname}#c=${encoded}`;
     await navigator.clipboard.writeText(url);
-    showToast(bgImageDataUri
-      ? "📋 URLをコピーしました（※アップロード画像は共有URLに含まれません）"
-      : "📋 このダサ設定のURLをコピーしました！");
+    showToast(state.bgImageDataUri
+      ? "📋 短縮URLをコピーしました（※アップロード画像は共有URLに含まれません）"
+      : "📋 短縮共有URLをコピーしました！");
+  });
+
+  // JSON設定のバックアップ・復元モーダル
+  document.getElementById("btn-backup").addEventListener("click", () => {
+    const { bgImageDataUri, ...exportable } = state;
+    const jsonStr = JSON.stringify(exportable, null, 2);
+    openModal("💾 設定JSONのバックアップ / 復元", `
+      <p style="font-size:0.8rem; margin-top:0;">現在の設定をJSONとして保存したり、貼り付けて復元できます。</p>
+      <textarea id="modal-json-area" rows="8" style="font-family:monospace; font-size:0.75rem; margin-bottom:10px;">${escapeHtml(jsonStr)}</textarea>
+      <div style="display:flex; gap:8px;">
+        <button id="m-json-copy" class="btn btn-primary" style="flex:1;">📋 JSONコピー</button>
+        <button id="m-json-load" class="btn btn-rainbow" style="flex:1;">📂 貼り付けたJSONを復元</button>
+      </div>
+    `);
+    document.getElementById("m-json-copy").onclick = async () => {
+      await navigator.clipboard.writeText(document.getElementById("modal-json-area").value);
+      showToast("📋 設定JSONをコピーしました！");
+    };
+    document.getElementById("m-json-load").onclick = () => {
+      try {
+        const parsed = JSON.parse(document.getElementById("modal-json-area").value);
+        pushUndo();
+        state = { ...state, ...parsed };
+        syncUIFromState();
+        renderAtTime(performance.now() - startTime);
+        document.getElementById("app-modal").hidden = true;
+        showToast("✅ JSONから設定を復元しました！");
+      } catch {
+        showToast("❌ JSONの形式が正しくありません");
+      }
+    };
   });
 
   document.getElementById("btn-export-png").addEventListener("click", () => exportStaticImage("png"));
@@ -1484,18 +1786,53 @@ function init() {
   document.getElementById("btn-web-share")?.addEventListener("click", () => exportStaticImage("png"));
   document.getElementById("btn-copy-code").addEventListener("click", async () => {
     await navigator.clipboard.writeText(generateExportCode());
-    showToast("📋 HTML/CSSコードをコピーしました！");
+    showToast("📋 HTML/CSS/SVGコードをコピーしました！");
   });
 
+  // スマホ用保存モーダル（JPEG品質・GIF尺・平成劣化フィルター設定を内包）
   document.getElementById("btn-mobile-save").addEventListener("click", () => {
     openModal("💾 画像・GIF・動画の保存", `
       <div style="display:flex; flex-direction:column; gap:10px;">
+        <label style="font-size:0.8rem;">JPEG品質: <span id="m-val-jpg">${Math.round(state.jpegQuality * 100)}</span>%
+          <input type="range" id="m-ctrl-jpg" min="0.1" max="1.0" step="0.1" value="${state.jpegQuality}" />
+        </label>
+        <div class="grid-2">
+          <label style="font-size:0.8rem;">GIF尺:
+            <select id="m-ctrl-gif-dur">
+              <option value="auto" ${state.gifDuration === "auto" ? "selected" : ""}>自動ループ</option>
+              <option value="1" ${state.gifDuration === "1" ? "selected" : ""}>1秒</option>
+              <option value="2" ${state.gifDuration === "2" ? "selected" : ""}>2秒</option>
+              <option value="3" ${state.gifDuration === "3" ? "selected" : ""}>3秒</option>
+            </select>
+          </label>
+          <label style="font-size:0.8rem;">平成劣化:
+            <select id="m-ctrl-retro">
+              <option value="none" ${state.retroFilter === "none" ? "selected" : ""}>なし</option>
+              <option value="color16" ${state.retroFilter === "color16" ? "selected" : ""}>16色減色GIF</option>
+              <option value="lowjpg" ${state.retroFilter === "lowjpg" ? "selected" : ""}>低画質JPG</option>
+              <option value="crt" ${state.retroFilter === "crt" ? "selected" : ""}>CRT走査線</option>
+            </select>
+          </label>
+        </div>
+        <label class="checkbox-label" style="font-size:0.8rem;">
+          <input type="checkbox" id="m-ctrl-dither" ${state.gifDither ? "checked" : ""} /> GIFディザリング(滑らか)
+        </label>
+        <hr style="border-color:#3f3f46; width:100%;" />
         <button id="m-png" class="btn btn-primary">🖼️ PNG保存（透過・高画質）</button>
         <button id="m-jpeg" class="btn btn-primary">📷 JPEG保存</button>
         <button id="m-gif" class="btn btn-rainbow">🎞️ GIFアニメ保存（SNS自動再生用）</button>
         ${typeof VideoEncoder !== "undefined" ? `<button id="m-mp4" class="btn btn-primary">🎬 MP4動画保存</button>` : ""}
       </div>
     `);
+    document.getElementById("m-ctrl-jpg").oninput = e => {
+      state.jpegQuality = Number(e.target.value);
+      document.getElementById("m-val-jpg").textContent = Math.round(state.jpegQuality * 100);
+      syncUIFromState();
+    };
+    document.getElementById("m-ctrl-gif-dur").onchange = e => { state.gifDuration = e.target.value; syncUIFromState(); };
+    document.getElementById("m-ctrl-retro").onchange = e => { state.retroFilter = e.target.value; syncUIFromState(); };
+    document.getElementById("m-ctrl-dither").onchange = e => { state.gifDither = e.target.checked; syncUIFromState(); };
+
     document.getElementById("m-png").onclick = () => { document.getElementById("app-modal").hidden = true; exportStaticImage("png"); };
     document.getElementById("m-jpeg").onclick = () => { document.getElementById("app-modal").hidden = true; exportStaticImage("jpeg"); };
     document.getElementById("m-gif").onclick = () => { document.getElementById("app-modal").hidden = true; exportGifAnimation(); };
@@ -1506,7 +1843,7 @@ function init() {
 
   document.getElementById("btn-mobile-code").addEventListener("click", () => {
     const code = generateExportCode();
-    openModal("📋 埋め込みHTML/CSSコード", `
+    openModal("📋 埋め込みHTML/CSS/SVGコード", `
       <textarea readonly rows="8" style="width:100%; margin-bottom:10px;">${escapeHtml(code)}</textarea>
       <button id="m-copy" class="btn btn-primary" style="width:100%;">ワンクリックコピー</button>
     `);

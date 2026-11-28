@@ -131,7 +131,7 @@ body {
   font-size: 0.82rem;
 }
 
-/* プレビューキャンバス：ドラッグ移動＆ズーム対応ビューポート */
+/* プレビューキャンバス：白市松 / 黒市松 / ダーク背景切替対応 */
 .preview-stage {
   height: 440px;
   width: 100%;
@@ -144,6 +144,9 @@ body {
   position: relative;
   cursor: grab;
   user-select: none;
+}
+
+.preview-stage.checker-light {
   background-color: #ffffff;
   background-image:
     linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
@@ -152,6 +155,22 @@ body {
     linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
   background-size: 20px 20px;
   background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+.preview-stage.checker-dark {
+  background-color: #18181b;
+  background-image:
+    linear-gradient(45deg, #27272a 25%, transparent 25%),
+    linear-gradient(-45deg, #27272a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #27272a 75%),
+    linear-gradient(-45deg, transparent 75%, #27272a 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+.preview-stage.checker-solid-dark {
+  background-color: #09090b;
+  background-image: none;
 }
 
 .preview-stage:active {
@@ -166,7 +185,7 @@ body {
   color: #f4f4f5;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   z-index: 20;
   pointer-events: none;
   border: 1px solid #52525b;
@@ -174,6 +193,16 @@ body {
 .stage-hud strong {
   color: #fde047;
   font-family: monospace;
+}
+
+/* 自由配置スタンプのドラッグ操作用 */
+.free-stamp-item {
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.free-stamp-item:hover {
+  outline: 2px dashed #fde047;
 }
 
 .controls-section {
@@ -297,7 +326,7 @@ body {
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 60px; gap: 8px; }
 
-input[type="range"], input[type="number"], select, textarea {
+input[type="range"], input[type="number"], input[type="text"], select, textarea {
   width: 100%;
   background: #18181b;
   color: #fff;

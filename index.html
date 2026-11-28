@@ -10,6 +10,9 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dela-gothic-one@5.0.1/index.min.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/reggae-one@5.0.1/index.min.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/rocknroll-one@5.0.1/index.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/yuji-syuku@5.0.1/index.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/hachi-maru-pop@5.0.1/index.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dotgothic16@5.0.1/index.min.css" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -19,7 +22,8 @@
       <button id="btn-random" class="btn btn-rainbow" title="ロックされていないパラメーターをランダム生成">🎲 おまかせダサ生成</button>
       <button id="btn-undo" class="btn" disabled title="Ctrl+Z / Cmd+Z">↩️ Undo (<span id="undo-count">0</span>)</button>
       <button id="btn-reset" class="btn">🔄 リセット</button>
-      <button id="btn-share" class="btn">🔗 URL共有</button>
+      <button id="btn-share" class="btn">🔗 短縮URL共有</button>
+      <button id="btn-backup" class="btn" title="JSON設定データの書き出し・読み込み">💾 JSON入出力</button>
     </div>
   </header>
 
@@ -44,6 +48,7 @@
         </div>
         <button id="btn-autofit" class="btn btn-sm" title="文字サイズを枠内に自動調整">🔍 文字を枠にフィット</button>
         <button id="btn-play-pause" class="btn btn-sm" title="Spaceキーで切替">⏸️ 一時停止</button>
+        <button id="btn-checker-toggle" class="btn btn-sm" title="透過プレビュー背景の明暗切替">🏁 背景: 白市松</button>
 
         <!-- プレビュー表示倍率・パン操作コントロール -->
         <div class="viewport-controls">
@@ -54,10 +59,10 @@
         </div>
       </div>
 
-      <div class="preview-stage" id="preview-stage" title="ドラッグで移動 / ホイールで拡大縮小">
+      <div class="preview-stage checker-light" id="preview-stage" title="ドラッグで移動 / ホイールで拡大縮小（自由スタンプは直接ドラッグ可）">
         <div class="stage-hud">
           <span>表示倍率: <strong id="hud-zoom-text">100%</strong></span>
-          <span>（ドラッグ移動 / ホイールズーム / Space再生停止）</span>
+          <span>（ドラッグ移動 / ホイールズーム / スライダーダブルクリックで初期値）</span>
         </div>
         <div id="viewport-transform" style="transform-origin: center center; will-change: transform;">
           <div id="wordart-mount"></div>
@@ -68,7 +73,7 @@
       <div class="export-panel desktop-only">
         <div class="export-options-row">
           <label class="inline-label">JPEG品質:
-            <input type="range" id="ctrl-jpeg-quality" min="0.1" max="1.0" step="0.1" value="0.85" style="width: 70px;" />
+            <input type="range" id="ctrl-jpeg-quality" min="0.1" max="1.0" step="0.1" value="0.85" data-default="0.85" style="width: 70px;" />
             <span id="val-jpeg-quality">85</span>%
           </label>
           <label class="inline-label">GIF尺:
@@ -80,7 +85,15 @@
             </select>
           </label>
           <label class="checkbox-label">
-            <input type="checkbox" id="ctrl-gif-dither" checked /> GIFディザリング(滑らか)
+            <input type="checkbox" id="ctrl-gif-dither" checked /> GIFディザリング
+          </label>
+          <label class="inline-label">平成劣化フィルター:
+            <select id="ctrl-retro-filter">
+              <option value="none">なし（高画質）</option>
+              <option value="color16">16色減色GIF風劣化</option>
+              <option value="lowjpg">低画質JPGブロック劣化</option>
+              <option value="crt">ブラウン管走査線(CRT)</option>
+            </select>
           </label>
         </div>
         <div class="export-buttons">
@@ -89,10 +102,10 @@
           <button id="btn-export-gif" class="btn btn-rainbow">🎞️ GIFアニメ保存</button>
           <button id="btn-export-mp4" class="btn btn-primary">🎬 MP4動画保存</button>
           <button id="btn-web-share" class="btn" hidden>📤 画像をSNS共有</button>
-          <button id="btn-copy-code" class="btn">📋 HTML/CSSコピー</button>
+          <button id="btn-copy-code" class="btn">📋 HTML/SVGコードコピー</button>
         </div>
         <div id="code-image-notice" class="notice-text" hidden>※アップロード画像はコード肥大化防止のためプレースホルダー（/* ここに画像のURLを指定してください */）で出力されます。</div>
-        <textarea id="code-output" readonly rows="4" placeholder="ここにコピペ用HTML/CSSコードが生成されます"></textarea>
+        <textarea id="code-output" readonly rows="4" placeholder="ここにコピペ用HTML/CSS/SVGコードが生成されます"></textarea>
       </div>
     </section>
 
@@ -108,7 +121,7 @@
         <button class="tab-btn" data-tab="bg">⑥背景・枠</button>
       </div>
 
-      <!-- ① テキスト＆配置（純粋な文字内容と座標のみ） -->
+      <!-- ① テキスト＆配置 -->
       <div class="control-group" data-group="text">
         <div class="group-header">
           <h2>① テキスト・配置（内容と位置）</h2>
@@ -128,13 +141,16 @@
         <div class="sub-card">
           <div class="sub-card-title">💾 プリセット ＆ マイプリセット保存</div>
           <label>公式トータルプリセット（文字は維持）:
-            <select id="ctrl-preset">
-              <option value="excel97">1. 王道・Excel97虹色アーチ</option>
-              <option value="gaming">2. ゲーミング極彩色フラッシュ</option>
-              <option value="kiriban">3. 平成のキリ番報告バナー</option>
-              <option value="pachinko">4. 昭和のパチンコ屋風・金×虹立体</option>
-              <option value="void3d">5. 虚無の3D回転レインボー</option>
-            </select>
+            <div style="display:flex; gap:6px;">
+              <select id="ctrl-preset" style="flex:1;">
+                <option value="excel97">1. 王道・Excel97虹色アーチ</option>
+                <option value="gaming">2. ゲーミング極彩色フラッシュ</option>
+                <option value="kiriban">3. 平成のキリ番報告バナー</option>
+                <option value="pachinko">4. 昭和のパチンコ屋風・金×虹立体</option>
+                <option value="void3d">5. 虚無の3D回転レインボー</option>
+              </select>
+              <button type="button" id="btn-reapply-preset" class="btn btn-sm" title="選択中のプリセットを再適用">再適用</button>
+            </div>
           </label>
           <div class="my-preset-row">
             <select id="ctrl-my-presets">
@@ -147,18 +163,18 @@
 
         <div class="grid-2">
           <label>文字の横位置 (X): <span id="val-offset-x">0</span>px
-            <input type="range" id="ctrl-offset-x" min="-400" max="400" value="0" />
+            <input type="range" id="ctrl-offset-x" min="-400" max="400" value="0" data-default="0" />
           </label>
           <label>文字の縦位置 (Y): <span id="val-offset-y">0</span>px
-            <input type="range" id="ctrl-offset-y" min="-400" max="400" value="0" />
+            <input type="range" id="ctrl-offset-y" min="-400" max="400" value="0" data-default="0" />
           </label>
         </div>
         <label>行間倍率: <span id="val-line-height">1.2</span>
-          <input type="range" id="ctrl-line-height" min="0.8" max="2.5" step="0.1" value="1.2" />
+          <input type="range" id="ctrl-line-height" min="0.8" max="2.5" step="0.1" value="1.2" data-default="1.2" />
         </label>
       </div>
 
-      <!-- ② フォント・輪郭・立体感（書体と厚みのみ） -->
+      <!-- ② フォント・輪郭・立体感 -->
       <div class="control-group" data-group="font">
         <div class="group-header">
           <h2>② 書体・輪郭・3D立体（フォントと厚み）</h2>
@@ -170,18 +186,21 @@
               <option value="Dela Gothic One">極太ゴシック (Dela Gothic One)</option>
               <option value="Reggae One">トゲトゲポップ (Reggae One)</option>
               <option value="RocknRoll One">ロックンロール (RocknRoll One)</option>
+              <option value="Yuji Syuku">毛筆・行書風 (Yuji Syuku)</option>
+              <option value="Hachi Maru Pop">平成丸文字ポップ (Hachi Maru Pop)</option>
+              <option value="DotGothic16">デジタルドット (DotGothic16)</option>
               <option value="Noto Sans JP">標準ゴシック (Noto Sans JP)</option>
               <option value="Noto Serif JP">重厚明朝 (Noto Serif JP)</option>
             </select>
           </label>
           <label>文字サイズ: <span id="val-size">64</span>px
-            <input type="range" id="ctrl-size" min="16" max="240" value="64" />
+            <input type="range" id="ctrl-size" min="16" max="240" value="64" data-default="64" />
           </label>
         </div>
 
         <div class="grid-2">
           <label>輪郭線の太さ: <span id="val-stroke">4</span>px
-            <input type="range" id="ctrl-stroke" min="0" max="20" value="4" />
+            <input type="range" id="ctrl-stroke" min="0" max="20" value="4" data-default="4" />
           </label>
           <label>輪郭線の色:
             <input type="color" id="ctrl-stroke-color" value="#000080" />
@@ -193,7 +212,7 @@
 
         <div class="grid-2">
           <label>3D押し出し層数 (最大25層): <span id="val-extrude">6</span>層
-            <input type="range" id="ctrl-extrude" min="0" max="25" value="6" />
+            <input type="range" id="ctrl-extrude" min="0" max="25" value="6" data-default="6" />
           </label>
           <label>3D押し出し単色:
             <input type="color" id="ctrl-extrude-color" value="#1e1b4b" />
@@ -202,10 +221,10 @@
 
         <div class="grid-3">
           <label>影距離: <span id="val-shadow-dist">6</span>px
-            <input type="range" id="ctrl-shadow-dist" min="0" max="40" value="6" />
+            <input type="range" id="ctrl-shadow-dist" min="0" max="40" value="6" data-default="6" />
           </label>
           <label>影ぼかし: <span id="val-shadow-blur">4</span>px
-            <input type="range" id="ctrl-shadow-blur" min="0" max="30" value="4" />
+            <input type="range" id="ctrl-shadow-blur" min="0" max="30" value="4" data-default="4" />
           </label>
           <label>影色:
             <input type="color" id="ctrl-shadow-color" value="#000000" />
@@ -213,7 +232,7 @@
         </div>
       </div>
 
-      <!-- ③ 虹・カラー・質感（文字の配色のみ） -->
+      <!-- ③ 虹・カラー・質感 -->
       <div class="control-group" data-group="color">
         <div class="group-header">
           <h2>③ 虹・カラー・質感テクスチャ</h2>
@@ -240,10 +259,10 @@
         </label>
         <div class="grid-2">
           <label>虹の角度: <span id="val-angle">90</span>°
-            <input type="range" id="ctrl-angle" min="0" max="360" value="90" />
+            <input type="range" id="ctrl-angle" min="0" max="360" value="90" data-default="90" />
           </label>
           <label>縞々密度: <span id="val-repeat">1</span>周
-            <input type="range" id="ctrl-repeat" min="1" max="10" value="1" />
+            <input type="range" id="ctrl-repeat" min="1" max="10" value="1" data-default="1" />
           </label>
         </div>
         <label class="checkbox-label">
@@ -257,7 +276,7 @@
         </label>
       </div>
 
-      <!-- ④ 変形・形（文字の歪み・カーブのみ） -->
+      <!-- ④ 変形・形 -->
       <div class="control-group" data-group="shape">
         <div class="group-header">
           <h2>④ 変形・形（アーチ・波形・遠近台形）</h2>
@@ -271,22 +290,22 @@
           </select>
         </label>
         <label>曲率 / 波の強さ: <span id="val-warp-amount">35</span>
-          <input type="range" id="ctrl-warp-amount" min="-100" max="100" value="35" />
+          <input type="range" id="ctrl-warp-amount" min="-100" max="100" value="35" data-default="0" />
         </label>
         <div class="grid-2">
           <label>傾き (Skew): <span id="val-skew">0</span>°
-            <input type="range" id="ctrl-skew" min="-45" max="45" value="0" />
+            <input type="range" id="ctrl-skew" min="-45" max="45" value="0" data-default="0" />
           </label>
           <label>横幅倍率 (ScaleX): <span id="val-scale-x">1.0</span>
-            <input type="range" id="ctrl-scale-x" min="0.5" max="2.0" step="0.1" value="1.0" />
+            <input type="range" id="ctrl-scale-x" min="0.5" max="2.0" step="0.1" value="1.0" data-default="1.0" />
           </label>
         </div>
         <label id="wrap-perspective">遠近台形 (Perspective ※直線モード専用): <span id="val-perspective">0</span>°
-          <input type="range" id="ctrl-perspective" min="-45" max="45" value="0" />
+          <input type="range" id="ctrl-perspective" min="-45" max="45" value="0" data-default="0" />
         </label>
       </div>
 
-      <!-- ⑤ 文字の動き（色変化速度と文字回転速度を完全分離） -->
+      <!-- ⑤ 文字の動き -->
       <div class="control-group" data-group="motion">
         <div class="group-header">
           <h2>⑤ 文字の動き（色アニメ速度 &amp; 文字回転速度）</h2>
@@ -304,7 +323,7 @@
             </select>
           </label>
           <label>色変化の1周時間（速度）: <span id="val-rainbow-speed">2.0</span>秒
-            <input type="range" id="ctrl-rainbow-speed" min="0.3" max="10.0" step="0.1" value="2.0" />
+            <input type="range" id="ctrl-rainbow-speed" min="0.3" max="10.0" step="0.1" value="2.0" data-default="2.0" />
           </label>
         </div>
 
@@ -332,7 +351,7 @@
           </div>
           <div class="grid-2">
             <label>文字の動きの1周時間（速度）: <span id="val-motion-speed">2.0</span>秒
-              <input type="range" id="ctrl-motion-speed" min="0.3" max="10.0" step="0.1" value="2.0" />
+              <input type="range" id="ctrl-motion-speed" min="0.3" max="10.0" step="0.1" value="2.0" data-default="2.0" />
             </label>
             <label>イージング:
               <select id="ctrl-easing">
@@ -346,7 +365,7 @@
         <p class="notice-text">⚠️ 光過敏性発作への配慮のため、各周期は最短0.3秒（約3.3Hz）に制限されています。</p>
       </div>
 
-      <!-- ⑥ 背景・枠線・スタンプ（背景のサイズ・回転速度を文字から完全分離） -->
+      <!-- ⑥ 背景・枠線・スタンプ・アクセスカウンター -->
       <div class="control-group" data-group="bg">
         <div class="group-header">
           <h2>⑥ 背景・枠線・平成スタンプ</h2>
@@ -369,10 +388,10 @@
 
         <div class="grid-2">
           <label>背景の拡大率 / タイルサイズ: <span id="val-bg-scale">100</span>%
-            <input type="range" id="ctrl-bg-scale" min="20" max="300" step="5" value="100" />
+            <input type="range" id="ctrl-bg-scale" min="20" max="300" step="5" value="100" data-default="100" />
           </label>
           <label>背景の回転・移動速度（1周）: <span id="val-bg-speed">3.0</span>秒
-            <input type="range" id="ctrl-bg-speed" min="0.3" max="10.0" step="0.1" value="3.0" />
+            <input type="range" id="ctrl-bg-speed" min="0.3" max="10.0" step="0.1" value="3.0" data-default="3.0" />
           </label>
         </div>
 
@@ -398,7 +417,7 @@
               <option value="rainbow">点滅レインボーボーダー</option>
             </select>
           </label>
-          <label>平成デコレーションスタンプ:
+          <label>固定デコレーションスタンプ:
             <select id="ctrl-stamp-mode">
               <option value="none">なし</option>
               <option value="new">点滅「NEW!」バッジ</option>
@@ -407,6 +426,41 @@
               <option value="fire">燃える炎エフェクト「🔥🔥🔥」</option>
             </select>
           </label>
+        </div>
+
+        <!-- 平成アクセスカウンター連結 -->
+        <div class="sub-card">
+          <div class="sub-card-title">📟 平成アクセスカウンター連動</div>
+          <div class="grid-2">
+            <label>表示位置:
+              <select id="ctrl-counter-mode">
+                <option value="none">なし</option>
+                <option value="bottom">下部に表示</option>
+                <option value="top">上部に表示</option>
+              </select>
+            </label>
+            <label>カウンター数値 (6桁):
+              <input type="text" id="ctrl-counter-num" maxlength="8" value="001234" />
+            </label>
+          </div>
+        </div>
+
+        <!-- 自由配置スタンプ（ドラッグ移動可能） -->
+        <div class="sub-card">
+          <div class="sub-card-title">🏷️ 自由配置スタンプ（プレビュー上でドラッグ移動可）</div>
+          <div style="display:flex; gap:6px;">
+            <select id="ctrl-free-stamp-type" style="flex:1;">
+              <option value="【極】">【極】ハンコ風</option>
+              <option value="【神】">【神】ハンコ風</option>
+              <option value="大激熱!!">大激熱!!</option>
+              <option value="※個人の感想です">※個人の感想です</option>
+              <option value="草不可避ｗｗｗ">草不可避ｗｗｗ</option>
+              <option value="★☆相互リンク歓迎☆★">★☆相互リンク歓迎☆★</option>
+            </select>
+            <button type="button" id="btn-add-free-stamp" class="btn btn-sm btn-primary">＋追加</button>
+            <button type="button" id="btn-clear-free-stamps" class="btn btn-sm">全消去</button>
+          </div>
+          <div id="free-stamp-list" class="notice-text">現在配置中の自由スタンプ: 0個</div>
         </div>
       </div>
     </section>
