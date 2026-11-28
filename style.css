@@ -9,6 +9,9 @@
 
 * { box-sizing: border-box; }
 
+/* display を指定した要素でも hidden 属性を確実に効かせる */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: "Noto Sans JP", sans-serif;
@@ -33,6 +36,7 @@ body {
   font-size: 1.1rem;
   background: linear-gradient(90deg, #ff0000, #ffff00, #00ff00, #00ffff, #ff00ff);
   -webkit-background-clip: text;
+  background-clip: text;
   color: transparent;
 }
 
@@ -51,6 +55,12 @@ body {
   cursor: pointer;
   font-size: 0.85rem;
   font-weight: bold;
+}
+
+a.btn {
+  display: inline-block;
+  text-align: center;
+  text-decoration: none;
 }
 
 .btn:hover:not(:disabled) { background: #52525b; }
@@ -124,6 +134,13 @@ body {
   text-align: center;
 }
 
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+
 .inline-label {
   display: inline-flex;
   align-items: center;
@@ -144,6 +161,7 @@ body {
   position: relative;
   cursor: grab;
   user-select: none;
+  touch-action: none; /* スマホでのドラッグ移動・スタンプ操作時にページがスクロールしないように */
 }
 
 .preview-stage.checker-light {
@@ -310,11 +328,18 @@ body {
   color: #38bdf8;
 }
 
+/* ラベル文字と値表示(span)は1行にまとめ、入力部品はその下に配置する */
 .control-group label {
-  display: flex;
-  flex-direction: column;
+  display: block;
   font-size: 0.8rem;
-  gap: 4px;
+}
+
+.control-group label > input:not([type="checkbox"]),
+.control-group label > select,
+.control-group label > textarea,
+.control-group label > div {
+  display: block;
+  margin-top: 4px;
 }
 
 .control-group label.checkbox-label {
@@ -401,6 +426,7 @@ input[type="color"] {
   margin-bottom: 12px;
 }
 .modal-header h3 { margin: 0; font-size: 1rem; }
+.modal-body img, .modal-body video { max-width: 100%; height: auto; }
 
 .rainbow-progress-track {
   width: 100%;
